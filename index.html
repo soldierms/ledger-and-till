@@ -511,6 +511,20 @@
   </div>
 </div>
 
+<div class="modal-backdrop no-print" id="askBackdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="askTitle">
+    <h2 id="askTitle"></h2>
+    <p class="muted" id="askMessage" style="margin:0 0 12px;"></p>
+    <form id="askForm">
+      <div id="askFields" style="display:flex; flex-direction:column; gap:12px;"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="askCancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="askOk">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="toast no-print" id="toast" hidden><span id="toastMsg"></span><button type="button" class="btn btn-sm" id="toastUndo">Undo</button></div>
 
 <div class="modal-backdrop" id="receiptViewerBackdrop" hidden>
@@ -763,7 +777,9 @@
     var box = document.getElementById('toast');
     document.getElementById('toastMsg').textContent = msg;
     box.hidden = false;
-    document.getElementById('toastUndo').onclick = function(){ box.hidden = true; clearTimeout(toastTimer); onUndo(); };
+    var undo = document.getElementById('toastUndo');
+    undo.hidden = !onUndo;
+    undo.onclick = function(){ box.hidden = true; clearTimeout(toastTimer); if (onUndo) onUndo(); };
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function(){ box.hidden = true; }, 9000);
   }
@@ -790,7 +806,7 @@
   }
   function updateGoal(id, patch){
     if (usingLocal){ var g = cache.goals.find(function(x){ return x.id===id; }); if (g) Object.assign(g,patch); saveLocal(); render(); return; }
-    if (db) db.collection('goals').doc(id).set(patch);
+    if (db) db.collection('goals').doc(id).update(patch);
   }
   function deleteGoal(id){
     if (usingLocal){ cache.goals = cache.goals.filter(function(g){ return g.id!==id; }); saveLocal(); render(); return; }
@@ -1278,6 +1294,66 @@
     copy.textContent = 'Copy list';
     document.getElementById('shareListNote').hidden = empty || !tooLong;
   }
+  var askDone = null;
+  function ask(opts, done){
+    askDone = done || null;
+    document.getElementById('askTitle').textContent = opts.title;
+    document.getElementById('askMessage').textContent = opts.message || '';
+    document.getElementById('askMessage').hidden = !opts.message;
+    document.getElementById('askFields').innerHTML = (opts.fields||[]).map(function(f){
+      var control = f.options
+        ? '<select name="'+f.name+'">'+f.options.map(function(o){ return '<option value="'+esc(o)+'">'+esc(o)+'</option>'; }).join('')+'</select>'
+        : '<input name="'+f.name+'" type="'+(f.type||'text')+'"'+(f.type==='number'?' step="0.01"'+(f.signed?'':' min="0.01"'):'')+' value="'+esc(f.value==null?'':f.value)+'" required>';
+      return '<div class="field"><label>'+esc(f.label)+'</label>'+control+'</div>';
+    }).join('');
+    var ok = document.getElementById('askOk');
+    ok.textContent = opts.ok || 'Save';
+    ok.className = 'btn ' + (opts.danger ? 'btn-danger' : 'btn-primary');
+    document.getElementById('askCancel').hidden = !!opts.noCancel;
+    document.getElementById('askBackdrop').hidden = false;
+    var first = document.querySelector('#askFields input, #askFields select');
+    if (first) first.focus();
+  }
+  function closeAsk(){ document.getElementById('askBackdrop').hidden = true; askDone = null; }
+  function notify(message){ ask({ title:'Ledger & Till', message:message, ok:'OK', noCancel:true }); }
+  document.getElementById('askCancel').addEventListener('click', closeAsk);
+  document.getElementById('askForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    var values = {};
+    document.querySelectorAll('#askFields input, #askFields select').forEach(function(el){ values[el.name] = el.value.trim(); });
+    var done = askDone;
+    closeAsk();
+    if (done) done(values);
+  });
+
+  var inClaude = !!(window.claude && typeof window.claude.use === 'function');
+  function statementHtml(title, body){
+    var css = ':root{--good:#2E7D4F;--bad:#B23A32;--rule:#CBD5C4;--ink-faint:#5B6B60}'+
+      'body{font-family:system-ui,sans-serif;margin:24px;color:#000;background:#fff}'+
+      'table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #ccc;vertical-align:top}'+
+      'td.amt{text-align:right;white-space:nowrap}h2{font-size:18px}svg{width:100%;height:auto}.meta,.desc-sub{color:#555;font-size:12px}'+
+      '.chip{font-size:10px;margin-left:6px;color:#555}.cat-bar-row{display:flex;justify-content:space-between;max-width:420px;padding:3px 0}.bar{display:none}'+
+      '.legend{display:flex;gap:14px;font-size:12px}.legend i{display:inline-block;width:9px;height:9px;margin-right:4px}'+
+      '@media print{.go{display:none}}';
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+'</title><style>'+css+'</style></head><body>'+
+      '<p class="go"><button onclick="window.print()">Print / Save as PDF</button></p>'+body+'</body></html>';
+  }
+  function printView(view){
+    if (!inClaude){ window.print(); return; }
+    if (!downloadsCap){ notify('Saving a statement is not available here. Open the app from your Claude link and try again.'); return; }
+    var clone = document.getElementById('view-'+view).cloneNode(true);
+    clone.querySelectorAll('.no-print, .col-actions, button, select, .toolbar, [hidden]').forEach(function(el){ el.remove(); });
+    var title = view==='reports' ? 'Ledger & Till — Report ' + document.getElementById('reportYear').value : 'Ledger & Till — Statement';
+    var body = (view==='reports' ? '<h2>'+esc(title)+'</h2>' : '') + clone.innerHTML;
+    if (view==='ledger'){
+      var table = clone.querySelector('table'), empty = clone.querySelector('.empty-note');
+      body = clone.querySelector('.print-title').innerHTML + (table ? table.outerHTML : '') + (empty ? empty.outerHTML : '');
+    }
+    downloadsCap.save({ filename:'ledger-'+view+'-'+todayISO()+'.html', data: statementHtml(title, body) })
+      .then(function(){ showToast('Saved. Open the file, then tap Print.'); })
+      .catch(function(err){ if (!err || err.code!=='declined') notify('Could not save the file: '+((err && (err.message||err.code)) || 'unknown error')); });
+  }
+
   function openTxModal(existing){
     editingTxId = existing ? existing.id : null;
     txType = existing ? existing.type : 'expense';
@@ -1434,7 +1510,7 @@
     var merchant = document.getElementById('txMerchant').value.trim();
     if (txType==='transfer'){
       var from = document.getElementById('txFrom').value, to = document.getElementById('txTo').value;
-      if (from===to) { alert('Choose two different accounts for a transfer.'); return; }
+      if (from===to) { notify('Choose two different accounts for a transfer.'); return; }
       var prevNote = editingTxId ? ((cache.transactions.find(function(x){ return x.id===editingTxId; })||{}).note||'') : '';
       var tx = { type:'transfer', date:date, amount:amount, fromAccount:from, toAccount:to, merchant:merchant||'Transfer', note:prevNote , account:null, category:null, receiptPhoto: currentReceiptDataUrl||null};
       if (editingTxId) updateTransaction(editingTxId, tx); else addTransaction(tx);
@@ -1504,40 +1580,44 @@
     document.getElementById('fSearch').value=''; document.getElementById('fAccount').value=''; document.getElementById('fType').value=''; document.getElementById('fCategory').value='';
     renderLedger();
   });
-  document.getElementById('btnPrintLedger').addEventListener('click', function(){ window.print(); });
+  document.getElementById('btnPrintLedger').addEventListener('click', function(){ printView('ledger'); });
 
   document.getElementById('btnClearExamples').addEventListener('click', function(){ clearExamples(); });
 
   document.getElementById('btnNewEnvelope').addEventListener('click', function(){
-    var cat = prompt('Category for this envelope:\n' + cache.categories.expense.join(', '));
-    if (!cat) return;
-    if (cache.categories.expense.indexOf(cat) === -1){ alert('Not a known expense category.'); return; }
-    var limit = parseFloat(prompt('Monthly limit for '+cat+':', '200'));
-    if (!limit || limit<=0) return;
-    setBudget(cat, limit);
+    ask({ title:'New envelope', fields:[
+      { name:'cat', label:'Category', options:cache.categories.expense },
+      { name:'limit', label:'Monthly limit', type:'number', value:200 }
+    ]}, function(v){ var limit = parseFloat(v.limit); if (v.cat && limit>0) setBudget(v.cat, limit); });
   });
   document.getElementById('envGrid').addEventListener('click', function(e){
     var edit = e.target.closest('[data-edit-env]');
-    if (edit){ var cat = edit.dataset.editEnv; var limit = parseFloat(prompt('New monthly limit for '+cat+':', cache.budgets[cat].limit)); if (limit>0) setBudget(cat, limit); return; }
+    if (edit){ var cat = edit.dataset.editEnv;
+      ask({ title:'Edit envelope: '+cat, fields:[{ name:'limit', label:'Monthly limit', type:'number', value:cache.budgets[cat].limit }] },
+        function(v){ var limit = parseFloat(v.limit); if (limit>0) setBudget(cat, limit); });
+      return; }
     var del = e.target.closest('[data-del-env]');
-    if (del){ if (confirm('Remove this envelope?')) deleteBudget(del.dataset.delEnv); return; }
+    if (del){ ask({ title:'Remove this envelope?', ok:'Remove', danger:true }, function(){ deleteBudget(del.dataset.delEnv); }); return; }
   });
 
   document.getElementById('btnNewGoal').addEventListener('click', function(){
-    var name = prompt('Goal name:'); if (!name) return;
-    var target = parseFloat(prompt('Target amount:', '1000')); if (!target||target<=0) return;
-    addGoal({ name:name, target:target, saved:0 });
+    ask({ title:'New goal', fields:[
+      { name:'name', label:'Goal name' },
+      { name:'target', label:'Target amount', type:'number', value:1000 }
+    ]}, function(v){ var target = parseFloat(v.target); if (v.name && target>0) addGoal({ name:v.name, target:target, saved:0 }); });
   });
   document.getElementById('goalGrid').addEventListener('click', function(e){
     var add = e.target.closest('[data-goal-add]');
     if (add){ var g = cache.goals.find(function(x){ return x.id===add.dataset.goalAdd; });
-      var amt = parseFloat(prompt('Add how much to "'+g.name+'"?', '50')); if (amt) updateGoal(g.id, { saved: g.saved+amt }); return; }
+      ask({ title:'Add funds: '+g.name, ok:'Add', fields:[{ name:'amt', label:'Amount to add', type:'number', value:50, signed:true }] },
+        function(v){ var amt = parseFloat(v.amt); if (amt) updateGoal(g.id, { saved: g.saved+amt }); });
+      return; }
     var del = e.target.closest('[data-goal-del]');
-    if (del){ if (confirm('Delete this goal?')) deleteGoal(del.dataset.goalDel); return; }
+    if (del){ ask({ title:'Delete this goal?', ok:'Delete', danger:true }, function(){ deleteGoal(del.dataset.goalDel); }); return; }
   });
 
   document.getElementById('reportYear').addEventListener('change', renderReports);
-  document.getElementById('btnPrint').addEventListener('click', function(){ window.print(); });
+  document.getElementById('btnPrint').addEventListener('click', function(){ printView('reports'); });
   document.getElementById('btnExportCsv').addEventListener('click', function(){
     var rows = [['Date','Type','Account','Category','Merchant/Note','Amount']];
     cache.transactions.slice().sort(function(a,b){ return a.date<b.date?-1:1; }).forEach(function(t){
@@ -1547,7 +1627,7 @@
     var csv = rows.map(function(r){ return r.map(function(v){ v=String(v); return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }).join(','); }).join('\n');
     if (downloadsCap){
       downloadsCap.save({ filename:'ledger-and-till-transactions.csv', data: csv }).catch(function(err){
-        if (err && err.code!=='declined') alert('Could not save the file: '+(err.message||err.code));
+        if (err && err.code!=='declined') notify('Could not save the file: '+(err.message||err.code));
       });
     } else {
       var blob = new Blob([csv], { type:'text/csv;charset=utf-8;' });
@@ -1595,7 +1675,7 @@
   });
 
   document.getElementById('btnResetAll').addEventListener('click', function(){
-    if (confirm('This permanently deletes every transaction, budget, and goal. Continue?')) resetAllData();
+    ask({ title:'Reset all data?', message:'This permanently deletes every transaction, budget, and goal.', ok:'Delete everything', danger:true }, resetAllData);
   });
 
   /* ================= boot ================= */
