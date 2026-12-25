@@ -493,6 +493,10 @@
           <div class="receipt-status" id="txReceiptStatus"></div>
         </div>
       </div>
+      <div id="shareRow" hidden style="display:flex; gap:8px; flex-wrap:wrap; margin-top:14px;">
+        <a class="btn btn-sm" id="shareWhatsApp" target="_blank" rel="noopener" style="text-decoration:none;">Share on WhatsApp</a>
+        <button type="button" class="btn btn-sm" id="btnCopyTx">Copy details</button>
+      </div>
       <div class="modal-actions">
         <div style="display:flex; gap:8px;">
           <button type="button" class="btn btn-ghost" id="btnCancelTx">Cancel</button>
@@ -1233,11 +1237,24 @@
   function updateScanAvailability(){
     document.getElementById('btnScanReceipt').hidden = !(sampleCap && sampleImagesOk && currentReceiptFile);
   }
+  function shareText(t){
+    function name(k){ return (cache.accounts[k] && cache.accounts[k].name) || k; }
+    var lines = [t.type.charAt(0).toUpperCase()+t.type.slice(1) + ': ' + fmtMoney(t.amount), 'Date: ' + t.date];
+    if (t.merchant) lines.push('Details: ' + t.merchant);
+    if (t.note) lines.push('Note: ' + t.note);
+    if (t.type==='transfer') lines.push('From ' + name(t.fromAccount) + ' to ' + name(t.toAccount));
+    else lines.push('Category: ' + (t.category||'Uncategorized'), 'Account: ' + name(t.account));
+    return lines.join('\n');
+  }
   function openTxModal(existing){
     editingTxId = existing ? existing.id : null;
     txType = existing ? existing.type : 'expense';
     document.getElementById('txModalTitle').textContent = existing ? 'Edit transaction' : 'Add transaction';
     document.getElementById('btnDeleteTx').hidden = !existing;
+    document.getElementById('shareRow').hidden = !existing;
+    document.getElementById('btnCopyTx').textContent = 'Copy details';
+    if (existing) document.getElementById('shareWhatsApp').href = 'https://wa.me/?text=' + encodeURIComponent(shareText(existing));
+    else document.getElementById('shareWhatsApp').removeAttribute('href');
     document.querySelectorAll('#txTypeSwitch button').forEach(function(b){ b.classList.toggle('active', b.dataset.type===txType); });
     updateTxFormVisibility();
     populateTxCategorySelect();
@@ -1419,6 +1436,14 @@
       var rt = cache.transactions.find(function(x){ return x.id===row.dataset.openTx; });
       if (rt) openTxModal(rt);
     }
+  });
+  document.getElementById('btnCopyTx').addEventListener('click', function(){
+    var btn = this;
+    var t = cache.transactions.find(function(x){ return x.id===editingTxId; });
+    if (!t) return;
+    Promise.resolve().then(function(){ return navigator.clipboard.writeText(shareText(t)); })
+      .then(function(){ btn.textContent = 'Copied'; })
+      .catch(function(){ btn.textContent = 'Could not copy'; });
   });
   document.getElementById('btnDeleteTx').addEventListener('click', function(){
     var id = editingTxId;
