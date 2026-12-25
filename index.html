@@ -310,6 +310,7 @@
       </div>
       <div style="display:flex; gap:10px; align-items:center;">
         <span class="sync-pill" id="syncPill"><span class="sync-dot" id="syncDot"></span><span id="syncLabel">Connecting…</span></span>
+        <button type="button" class="btn no-print" id="btnRefresh" hidden>↻ Refresh</button>
         <button class="btn btn-primary no-print" id="btnAddTx">+ Add transaction</button>
       </div>
     </div>
@@ -1614,6 +1615,12 @@
       return; }
     var del = e.target.closest('[data-goal-del]');
     if (del){ ask({ title:'Delete this goal?', ok:'Delete', danger:true }, function(){ deleteGoal(del.dataset.goalDel); }); return; }
+  });
+
+  // claude.ai reloads the page itself on a new version; a plain web page needs a cache-busting URL.
+  document.getElementById('btnRefresh').hidden = inClaude;
+  document.getElementById('btnRefresh').addEventListener('click', function(){
+    location.replace(location.pathname + '?v=' + Date.now());
   });
 
   document.getElementById('reportYear').addEventListener('change', renderReports);
