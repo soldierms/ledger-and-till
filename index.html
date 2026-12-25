@@ -359,8 +359,11 @@
         <div class="field"><label>Category</label><select id="fCategory"><option value="">All</option></select></div>
         <button class="btn btn-ghost btn-sm" id="btnClearFilters" style="align-self:flex-end;">Clear filters</button>
         <button class="btn btn-sm" id="btnPrintLedger" style="align-self:flex-end;">Print</button>
+        <a class="btn btn-sm btn-primary" id="shareListWhatsApp" target="_blank" rel="noopener" style="align-self:flex-end; text-decoration:none;" hidden>Share list on WhatsApp</a>
+        <button type="button" class="btn btn-sm" id="btnCopyList" style="align-self:flex-end;" hidden>Copy list</button>
       </div>
       <div class="print-title" id="ledgerPrintTitle"></div>
+      <p class="hint-tap no-print" id="shareListNote" hidden>This list is too long for a WhatsApp link. Tap "Copy list" and paste it into the chat.</p>
       <p class="hint-tap no-print">Made a mistake? Tap any transaction to correct or delete it.</p>
       <div class="table-wrap">
         <table>
@@ -1077,6 +1080,7 @@
     if (totalIn || totalOut) summaryBits.push('net '+fmtMoney(totalIn-totalOut));
     document.getElementById('ledgerPrintTitle').innerHTML =
       '<h2>Ledger &amp; Till — '+esc(scope)+'</h2><div class="meta">Printed '+esc(todayISO())+' · '+esc(summaryBits.join(' · '))+'</div>';
+    updateListShare(list, accF, typeF, catF, search, totalIn, totalOut);
   }
 
   /* ---- budgets ---- */
@@ -1245,6 +1249,34 @@
     if (t.type==='transfer') lines.push('From ' + name(t.fromAccount) + ' to ' + name(t.toAccount));
     else lines.push('Category: ' + (t.category||'Uncategorized'), 'Account: ' + name(t.account));
     return lines.join('\n');
+  }
+  var listShareText = '';
+  function updateListShare(list, accF, typeF, catF, search, totalIn, totalOut){
+    function name(k){ return (cache.accounts[k] && cache.accounts[k].name) || k; }
+    var title = [];
+    if (catF) title.push(catF);
+    if (accF) title.push(name(accF));
+    if (typeF) title.push(typeF.charAt(0).toUpperCase()+typeF.slice(1));
+    if (search) title.push('"'+search+'"');
+    var lines = ['Ledger & Till — ' + (title.join(' · ') || 'All transactions'), list.length + (list.length===1?' item':' items'), ''];
+    list.forEach(function(t){
+      var what = t.merchant || t.note || t.category || 'Transfer';
+      var kind = t.type==='income' ? ' (income)' : t.type==='transfer' ? ' (transfer)' : '';
+      lines.push(t.date + '  ' + what + '  ' + fmtMoney(t.amount) + kind);
+    });
+    lines.push('');
+    if (totalOut) lines.push('Total spent: ' + fmtMoney(totalOut));
+    if (totalIn) lines.push('Total received: ' + fmtMoney(totalIn));
+    listShareText = lines.join('\n');
+    var encoded = encodeURIComponent(listShareText);
+    var empty = !list.length, tooLong = encoded.length > 6000;
+    var link = document.getElementById('shareListWhatsApp');
+    link.hidden = empty || tooLong;
+    link.href = 'https://wa.me/?text=' + encoded;
+    var copy = document.getElementById('btnCopyList');
+    copy.hidden = empty;
+    copy.textContent = 'Copy list';
+    document.getElementById('shareListNote').hidden = empty || !tooLong;
   }
   function openTxModal(existing){
     editingTxId = existing ? existing.id : null;
@@ -1436,6 +1468,12 @@
       var rt = cache.transactions.find(function(x){ return x.id===row.dataset.openTx; });
       if (rt) openTxModal(rt);
     }
+  });
+  document.getElementById('btnCopyList').addEventListener('click', function(){
+    var btn = this;
+    Promise.resolve().then(function(){ return navigator.clipboard.writeText(listShareText); })
+      .then(function(){ btn.textContent = 'Copied'; })
+      .catch(function(){ btn.textContent = 'Could not copy'; });
   });
   document.getElementById('btnCopyTx').addEventListener('click', function(){
     var btn = this;
