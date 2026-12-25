@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ledger &amp; Till</title>
+<meta name="claude:search" content="A personal bookkeeping app for tracking income, expenses and transfers across current, savings, cash and credit card accounts. You add transactions, set budget envelopes and savings goals, and view charts and yearly reports.">
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Lora:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 
@@ -305,7 +306,7 @@
     <div class="brand-row">
       <div class="brand">
         <h1>Ledger &amp; Till</h1>
-        <span class="tag">current, savings &amp; cash, kept in balance</span>
+        <span class="tag">current, savings, cash &amp; card, kept in balance</span>
       </div>
       <div style="display:flex; gap:10px; align-items:center;">
         <span class="sync-pill" id="syncPill"><span class="sync-dot" id="syncDot"></span><span id="syncLabel">Connecting…</span></span>
@@ -353,7 +354,7 @@
       <div class="card-head"><h2>Transactions</h2></div>
       <div class="toolbar no-print" style="margin-bottom:14px;">
         <div class="field"><label>Search</label><input type="text" id="fSearch" placeholder="merchant or note"></div>
-        <div class="field"><label>Account</label><select id="fAccount"><option value="">All</option><option value="bank">Current</option><option value="savings">Savings</option><option value="cash">Cash</option></select></div>
+        <div class="field"><label>Account</label><select id="fAccount"><option value="">All</option><option value="bank">Current</option><option value="savings">Savings</option><option value="cash">Cash</option><option value="credit">Credit card</option></select></div>
         <div class="field"><label>Type</label><select id="fType"><option value="">All</option><option value="income">Income</option><option value="expense">Expense</option><option value="transfer">Transfer</option></select></div>
         <div class="field"><label>Category</label><select id="fCategory"><option value="">All</option></select></div>
         <button class="btn btn-ghost btn-sm" id="btnClearFilters" style="align-self:flex-end;">Clear filters</button>
@@ -425,6 +426,8 @@
         <div class="field"><label>Savings opening balance</label><input type="number" step="0.01" id="accSavingsOpening"></div>
         <div class="field"><label>Cash account name</label><input type="text" id="accCashName"></div>
         <div class="field"><label>Cash opening balance</label><input type="number" step="0.01" id="accCashOpening"></div>
+        <div class="field"><label>Credit card name</label><input type="text" id="accCreditName"></div>
+        <div class="field"><label>Card opening balance (minus if you owe)</label><input type="number" step="0.01" id="accCreditOpening"></div>
         <div class="span2"><button class="btn btn-primary btn-sm" type="submit">Save accounts</button></div>
       </form>
     </div>
@@ -462,14 +465,14 @@
         <div class="field"><label>Amount</label><input type="number" step="0.01" min="0.01" id="txAmount" required></div>
 
         <div class="field span2" id="txAccountWrap"><label>Account</label>
-          <select id="txAccount"><option value="bank">Current</option><option value="savings">Savings</option><option value="cash">Cash</option></select>
+          <select id="txAccount"><option value="bank">Current</option><option value="savings">Savings</option><option value="cash">Cash</option><option value="credit">Credit card</option></select>
         </div>
 
         <div class="field" id="txFromWrap" hidden><label>From</label>
-          <select id="txFrom"><option value="bank">Current</option><option value="savings">Savings</option><option value="cash">Cash</option></select>
+          <select id="txFrom"><option value="bank">Current</option><option value="savings">Savings</option><option value="cash">Cash</option><option value="credit">Credit card</option></select>
         </div>
         <div class="field" id="txToWrap" hidden><label>To</label>
-          <select id="txTo"><option value="cash">Cash</option><option value="bank">Current</option><option value="savings">Savings</option></select>
+          <select id="txTo"><option value="cash">Cash</option><option value="bank">Current</option><option value="savings">Savings</option><option value="credit">Credit card</option></select>
         </div>
 
         <div class="field span2" id="txMerchantWrap"><label>Merchant / note</label>
@@ -590,7 +593,7 @@
   var db = null, downloadsCap = null, sampleCap = null;
   var usingLocal = false;
   var cache = {
-    accounts: { bank:{ name:'Current Account', opening:0 }, savings:{ name:'Savings Account', opening:0 }, cash:{ name:'Cash on Hand', opening:0 } },
+    accounts: { bank:{ name:'Current Account', opening:0 }, savings:{ name:'Savings Account', opening:0 }, cash:{ name:'Cash on Hand', opening:0 }, credit:{ name:'Credit Card', opening:0 } },
     categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
     buckets: JSON.parse(JSON.stringify(DEFAULT_BUCKETS)),
     rules: { keywordMap: {} },
@@ -656,7 +659,7 @@
     db.doc('meta/init').get().then(function(snap){
       if (snap.exists) return;
       db.doc('meta/init').set({ seededAt: Date.now() });
-      db.doc('meta/accounts').set({ bank:{ name:'Current Account', opening: EXAMPLE_ACCOUNTS.bank }, savings:{ name:'Savings Account', opening: EXAMPLE_ACCOUNTS.savings }, cash:{ name:'Cash on Hand', opening: EXAMPLE_ACCOUNTS.cash } });
+      db.doc('meta/accounts').set({ bank:{ name:'Current Account', opening: EXAMPLE_ACCOUNTS.bank }, savings:{ name:'Savings Account', opening: EXAMPLE_ACCOUNTS.savings }, cash:{ name:'Cash on Hand', opening: EXAMPLE_ACCOUNTS.cash }, credit:{ name:'Credit Card', opening: 0 } });
       buildExampleTransactions().forEach(function(tx){
         var id = tx.id; var body = Object.assign({}, tx); delete body.id;
         db.collection('transactions').doc(id).set(body);
@@ -711,12 +714,13 @@
   }
 
   /* ---- writers ---- */
-  function saveAccounts(bankName,bankOpening,savingsName,savingsOpening,cashName,cashOpening){
+  function saveAccounts(bankName,bankOpening,savingsName,savingsOpening,cashName,cashOpening,creditName,creditOpening){
     cache.accounts.bank.name = bankName; cache.accounts.bank.opening = bankOpening;
     cache.accounts.savings.name = savingsName; cache.accounts.savings.opening = savingsOpening;
     cache.accounts.cash.name = cashName; cache.accounts.cash.opening = cashOpening;
+    cache.accounts.credit.name = creditName; cache.accounts.credit.opening = creditOpening;
     if (usingLocal){ saveLocal(); render(); return; }
-    if (db) db.doc('meta/accounts').set({ bank:{name:bankName,opening:bankOpening}, savings:{name:savingsName,opening:savingsOpening}, cash:{name:cashName,opening:cashOpening} });
+    if (db) db.doc('meta/accounts').set({ bank:{name:bankName,opening:bankOpening}, savings:{name:savingsName,opening:savingsOpening}, cash:{name:cashName,opening:cashOpening}, credit:{name:creditName,opening:creditOpening} });
   }
   function saveCategories(){
     if (usingLocal){ saveLocal(); render(); return; }
@@ -788,7 +792,7 @@
   function resetAllData(){
     if (usingLocal){
       cache.transactions = []; cache.budgets = {}; cache.goals = [];
-      cache.accounts = { bank:{name:'Current Account',opening:0}, savings:{name:'Savings Account',opening:0}, cash:{name:'Cash on Hand',opening:0} };
+      cache.accounts = { bank:{name:'Current Account',opening:0}, savings:{name:'Savings Account',opening:0}, cash:{name:'Cash on Hand',opening:0}, credit:{name:'Credit Card',opening:0} };
       cache.rules.keywordMap = {}; seedKeywordsIfEmpty();
       saveLocal(); render(); return;
     }
@@ -796,7 +800,7 @@
     db.collection('transactions').get().then(function(qs){ qs.docs.forEach(function(d){ db.collection('transactions').doc(d.id)['delete'](); }); });
     db.collection('budgets').get().then(function(qs){ qs.docs.forEach(function(d){ db.collection('budgets').doc(d.id)['delete'](); }); });
     db.collection('goals').get().then(function(qs){ qs.docs.forEach(function(d){ db.collection('goals').doc(d.id)['delete'](); }); });
-    db.doc('meta/accounts').set({ bank:{name:'Current Account',opening:0}, savings:{name:'Savings Account',opening:0}, cash:{name:'Cash on Hand',opening:0} });
+    db.doc('meta/accounts').set({ bank:{name:'Current Account',opening:0}, savings:{name:'Savings Account',opening:0}, cash:{name:'Cash on Hand',opening:0}, credit:{name:'Credit Card',opening:0} });
   }
 
   /* ================= categorization engine ================= */
@@ -950,12 +954,13 @@
     var now = new Date();
     var mKey = now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
     var totals = periodTotals(mKey);
-    var bank = accountBalance('bank'), savings = accountBalance('savings'), cash = accountBalance('cash');
+    var bank = accountBalance('bank'), savings = accountBalance('savings'), cash = accountBalance('cash'), credit = accountBalance('credit');
     var tiles = [
       { label:'Current balance', value: fmtMoney(bank) },
       { label:'Savings balance', value: fmtMoney(savings) },
       { label:'Cash on hand', value: fmtMoney(cash) },
-      { label:'Total balance', value: fmtMoney(bank+savings+cash) },
+      { label: credit<0 ? 'Credit card owed' : 'Credit card balance', value: fmtMoney(Math.abs(credit)), cls: credit<0?'bad':'' },
+      { label:'Total balance', value: fmtMoney(bank+savings+cash+credit) },
       { label:'Income this month', value: fmtMoney(totals.income), cls:'good' },
       { label:'Expenses this month', value: fmtMoney(totals.expense), cls:'bad' },
       { label:'Net this month', value: fmtMoney(totals.net), cls: totals.net>=0?'good':'bad' }
@@ -1030,7 +1035,7 @@
     return '<tr class="clickable" data-open-tx="'+t.id+'"><td class="num">'+t.date+'</td><td><span class="desc-main">'+desc+'</span>'+chips+sub+'</td><td>'+cat+'</td><td>'+acct+'</td>'+
       '<td class="amt num '+amtCls+'">'+sign+fmtMoney(t.amount)+'</td>'+actions+'</tr>';
   }
-  function accLabel(which){ return which==='bank' ? esc(cache.accounts.bank.name||'Current') : which==='savings' ? esc(cache.accounts.savings.name||'Savings') : which==='cash' ? esc(cache.accounts.cash.name||'Cash') : '—'; }
+  function accLabel(which){ return which==='bank' ? esc(cache.accounts.bank.name||'Current') : which==='savings' ? esc(cache.accounts.savings.name||'Savings') : which==='cash' ? esc(cache.accounts.cash.name||'Cash') : which==='credit' ? esc(cache.accounts.credit.name||'Credit card') : '—'; }
 
   /* ---- ledger ---- */
   function renderLedger(){
@@ -1199,6 +1204,8 @@
     document.getElementById('accSavingsOpening').value = cache.accounts.savings.opening;
     document.getElementById('accCashName').value = cache.accounts.cash.name;
     document.getElementById('accCashOpening').value = cache.accounts.cash.opening;
+    document.getElementById('accCreditName').value = cache.accounts.credit.name;
+    document.getElementById('accCreditOpening').value = cache.accounts.credit.opening;
 
     var wrap = document.getElementById('categoryLists');
     function list(title, arr, type){
@@ -1497,7 +1504,9 @@
       document.getElementById('accSavingsName').value || 'Savings Account',
       parseFloat(document.getElementById('accSavingsOpening').value)||0,
       document.getElementById('accCashName').value || 'Cash on Hand',
-      parseFloat(document.getElementById('accCashOpening').value)||0
+      parseFloat(document.getElementById('accCashOpening').value)||0,
+      document.getElementById('accCreditName').value || 'Credit Card',
+      parseFloat(document.getElementById('accCreditOpening').value)||0
     );
   });
 
@@ -1535,7 +1544,7 @@
 
   function subscribeDb(){
     db.doc('meta/accounts').onSnapshot(function(snap){
-      if (snap.exists){ var d = snap.data(); cache.accounts.bank = d.bank || cache.accounts.bank; cache.accounts.savings = d.savings || cache.accounts.savings; cache.accounts.cash = d.cash || cache.accounts.cash; render(); }
+      if (snap.exists){ var d = snap.data(); cache.accounts.bank = d.bank || cache.accounts.bank; cache.accounts.savings = d.savings || cache.accounts.savings; cache.accounts.cash = d.cash || cache.accounts.cash; cache.accounts.credit = d.credit || cache.accounts.credit; render(); }
     }, function(){});
     db.doc('meta/categories').onSnapshot(function(snap){
       if (snap.exists){ var d = snap.data(); if (d.categories) cache.categories = d.categories; if (d.buckets) cache.buckets = d.buckets; render(); }
@@ -1586,6 +1595,7 @@
     if (saved){
       cache = saved;
       if (!cache.accounts.savings) cache.accounts.savings = { name:'Savings Account', opening:0 };
+      if (!cache.accounts.credit) cache.accounts.credit = { name:'Credit Card', opening:0 };
       seedKeywordsIfEmpty();
     } else {
       seedExamples();
